@@ -3,6 +3,7 @@ import { AppError } from '../shared/errors.ts';
 import type { Message, ToolCallRecord, ModelCallRecord, TokenUsage } from './messages.ts';
 import type { Response, ResponseInput } from 'openai/resources/responses/responses';
 import { executeTool, toolDefinitions } from '../tools/index.ts';
+import { MEMORY_TYPES } from './memory-store.ts';
 import {
     createAgentMemory,
     injectMemories,
@@ -28,6 +29,43 @@ const client = new OpenAI({
     timeout: 60_000,
     maxRetries: 0,
 });
+
+const memoryPatchSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['upsert', 'remove'],
+    properties: {
+        upsert: {
+            type: 'array',
+            maxItems: 10,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['name', 'description', 'type', 'content', 'evidence'],
+                properties: {
+                    name: { type: 'string' },
+                    description: { type: 'string' },
+                    type: { type: 'string', enum: MEMORY_TYPES },
+                    content: { type: 'string' },
+                    evidence: { type: 'string' },
+                },
+            },
+        },
+        remove: {
+            type: 'array',
+            maxItems: 10,
+            items: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['name', 'evidence'],
+                properties: {
+                    name: { type: 'string' },
+                    evidence: { type: 'string' },
+                },
+            },
+        },
+    },
+};
 
 /** 流式运行最多 12 轮正常模型请求，最后一轮仅用于最终回复（上下文恢复另有有限预算）；工具结果只在本轮内部传递，成功后返回合并文本。 */
 export async function requestModel(
@@ -88,6 +126,9 @@ export async function requestModel(
                           response = await client.responses.create(
                               {
                                   model: process.env.MEMORY_MODEL || model,
+                                  text: task === 'extract' ? {
+                                      format: { type: 'json_schema', name: 'memory_patch', schema: memoryPatchSchema },
+                                  } : undefined,
                                   instructions,
                                   input: [{ role: 'user', content: JSON.stringify(payload) }],
                                   stream: false,

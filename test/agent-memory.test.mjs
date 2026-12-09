@@ -72,6 +72,7 @@ test('先提交再确认，新会话保留偏好，临时例外不写回长期�
         handler = async (body) => {
             if (body.stream) {
                 calls.push('answer');
+                assert.equal(body.text?.format, undefined);
                 assert.equal((await store.read()).memories[0].content, '默认使用 tab。');
                 assert.match(body.instructions, /"status":"updated"/);
                 assert.match(body.input.at(-1).content, /默认使用 tab/);
@@ -80,9 +81,15 @@ test('先提交再确认，新会话保留偏好，临时例外不写回长期�
             const data = JSON.parse(body.input[0].content);
             if ('index' in data) {
                 calls.push('recall');
+                assert.equal(body.text?.format, undefined);
                 return answer({ names: ['user-tabs'] });
             }
             calls.push('extract');
+            const format = body.text.format;
+            assert.equal(format.type, 'json_schema');
+            assert.deepEqual(format.schema.required, ['upsert', 'remove']);
+            assert.deepEqual(format.schema.properties.upsert.items.required, Object.keys(draft));
+            assert.deepEqual(format.schema.properties.remove.items.required, ['name', 'evidence']);
             return answer({ upsert: [draft], remove: [] });
         };
         await requestModel(
